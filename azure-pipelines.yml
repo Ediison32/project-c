@@ -1,0 +1,87 @@
+trigger:
+  - develop
+
+pool:
+  name: 'Default'
+
+variables:
+  - group: mind-BACK-DEV
+  - name: dockerHubRepo
+    value: 'sistemasriwi/mind-backend'
+  - name: containerName
+    value: dev.backend.mind.riwi.io
+  - name: containerPort
+    value: '4015'
+  - name: tagName
+    value: develop
+  - name: sshEndpoint
+    value: ssh-riwi-dev
+  - name: aspEnvironment
+    value: Development
+
+steps:
+  - checkout: self
+    clean: true
+
+  - task: UseDotNet@2
+    displayName: 'Install .NET SDK 9.x'
+    inputs:
+      packageType: sdk
+      version: '9.x'
+      installationPath: $(Agent.ToolsDirectory)/dotnet
+
+  - task: Docker@2
+    displayName: 'Build & Push Docker Image'
+    inputs:
+      containerRegistry: docker-service-connection
+      repository: $(dockerHubRepo)
+      command: buildAndPush
+      Dockerfile: Dockerfile
+      tags: |
+        $(tagName)
+
+  - task: SSH@0
+    displayName: 'Deploy MIND Backend'
+    inputs:
+      sshEndpoint: $(sshEndpoint)
+      runOptions: inline
+      inline: |
+        echo "Stopping old container..."
+        if [ "$(docker ps -aq -f name=$(containerName))" ]; then
+            docker stop $(containerName) || true
+            docker rm $(containerName) || true
+        fi
+
+        echo "Pulling new image..."
+        docker pull $(dockerHubRepo):$(tagName)
+
+        docker network inspect riwi-network >/dev/null 2>&1 || docker network create riwi-network
+
+        echo "Running new container..."
+
+        docker run -d \
+          --name $(containerName) \
+          -p $(containerPort):8080 \
+          --restart always \
+          --network riwi-network \
+          -e ASPNETCORE_ENVIRONMENT="$(aspEnvironment)" \
+          -e ASPNETCORE_URLS="http://0.0.0.0:8080" \
+          -e ConnectionStrings__DefaultConnection="$(ConnectionStrings__DefaultConnection)" \
+          -e FrontendUrl="$(FrontendUrl)" \
+          -e Jwt__Key="$(Jwt__Key)" \
+          -e Jwt__Issuer="$(Jwt__Issuer)" \
+          -e Jwt__Audience="$(Jwt__Audience)" \
+          -e JwtActivation__Key="$(JwtActivation__Key)" \
+          -e JwtActivation__Issuer="$(JwtActivation__Issuer)" \
+          -e JwtActivation__Audience="$(JwtActivation__Audience)" \
+          -e JwtActivation__ExpiresMinutes="$(JwtActivation__ExpiresMinutes)" \
+          -e Smtp__Host="$(Smtp__Host)" \
+          -e Smtp__Port="$(Smtp__Port)" \
+          -e Smtp__Username="$(Smtp__Username)" \
+          -e Smtp__Password="$(Smtp__Password)" \
+          -e Smtp__FromName="$(Smtp__FromName)" \
+          -e Smtp__FromEmail="$(Smtp__FromEmail)" \
+          $(dockerHubRepo):$(tagName)
+
+        echo "Cleaning unused images..."
+        docker image prune -a -f

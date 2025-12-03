@@ -1,0 +1,6 @@
+@ProyectoBilaps.Presentation_HostAddress = http://localhost:5128
+
+GET {{ProyectoBilaps.Presentation_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
